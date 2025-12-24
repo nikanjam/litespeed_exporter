@@ -143,10 +143,29 @@ func (c *LitespeedCollector) collectGeneralInfoMetrics(core string, generalInfo 
 }
 
 func (c *LitespeedCollector) collectReqRateMetrics(core string, reports []requestRateReport, ch chan<- prometheus.Metric) {
-	for _, rrReport := range reports {
-		for flag, value := range rrReport.KeyValues {
+	if !c.options.ReqRatesByHost {
+		// When ReqRatesByHost is false, aggregate all hostnames together
+		aggregated := make(map[string]float64)
+		for _, rrReport := range reports {
+			for flag, value := range rrReport.KeyValues {
+				if _, ok := LitespeedMetrics[flag]; ok {
+					aggregated[flag] += value
+				}
+			}
+		}
+		// Export aggregated metrics with empty hostname
+		for flag, value := range aggregated {
 			if metric, ok := LitespeedMetrics[flag]; ok {
-				ch <- prometheus.MustNewConstMetric(metric.Desc, metric.Type, value, core, rrReport.Hostname)
+				ch <- prometheus.MustNewConstMetric(metric.Desc, metric.Type, value, core, "")
+			}
+		}
+	} else {
+		// When ReqRatesByHost is true, export metrics per hostname
+		for _, rrReport := range reports {
+			for flag, value := range rrReport.KeyValues {
+				if metric, ok := LitespeedMetrics[flag]; ok {
+					ch <- prometheus.MustNewConstMetric(metric.Desc, metric.Type, value, core, rrReport.Hostname)
+				}
 			}
 		}
 	}
@@ -226,13 +245,15 @@ func (c *LitespeedCollector) scrapeFile(fileName string) (report *litespeedRepor
 			parts := strings.SplitN(line, ": ", 2)
 			matches := ibRegex.FindStringSubmatch(line)
 
-			if !c.options.ReqRatesByHost && matches[1] != "" {
-				continue
+			// Extract hostname, default to empty string if not found
+			hostname := ""
+			if len(matches) > 1 {
+				hostname = matches[1]
 			}
 
 			m := parseKeyValLineToMap(parts[1])
 			rr := requestRateReport{
-				Hostname:  matches[1],
+				Hostname:  hostname,
 				KeyValues: make(map[string]float64),
 			}
 			for k, v := range m {
