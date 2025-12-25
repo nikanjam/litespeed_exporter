@@ -1,0 +1,79 @@
+---
+- name: Update litespeed_exporter service file
+  hosts: "{{ j }}"  # از متغیر j برای مشخص کردن هاست استفاده می‌شود
+  become: true  # برای اجرای دستورات با دسترسی root
+  vars:
+    service_file_path: "/etc/systemd/system/litespeed_exporter.service"
+  
+  tasks:
+    - name: Ensure the litespeed_exporter service file exists
+      stat:
+        path: "{{ service_file_path }}"
+      register: service_file_stat
+
+    - name: Remove Ansible managed block
+      blockinfile:
+        path: "{{ service_file_path }}"
+        marker: "# {mark} Ansible managed block - User/Group settings"
+        state: absent
+      when: service_file_stat.stat.exists
+      register: block_removed
+
+    - name: Remove all existing User lines
+      lineinfile:
+        path: "{{ service_file_path }}"
+        regexp: '^User='
+        state: absent
+      when: service_file_stat.stat.exists
+      register: user_removed
+
+    - name: Remove all existing Group lines
+      lineinfile:
+        path: "{{ service_file_path }}"
+        regexp: '^Group='
+        state: absent
+      when: service_file_stat.stat.exists
+      register: group_removed
+
+    - name: Add User=root after [Service]
+      lineinfile:
+        path: "{{ service_file_path }}"
+        line: 'User=root'
+        insertafter: '^\\[Service\\]'
+        state: present
+      when: service_file_stat.stat.exists
+      register: user_added
+
+    - name: Add Group=root after User=root
+      lineinfile:
+        path: "{{ service_file_path }}"
+        line: 'Group=root'
+        insertafter: '^User=root'
+        state: present
+      when: service_file_stat.stat.exists
+      register: group_added
+
+    - name: Reload the systemd daemon
+      systemd:
+        daemon_reload: true
+      when: 
+        - service_file_stat.stat.exists
+        - (block_removed.changed | default(false)) or 
+          (user_removed.changed | default(false)) or 
+          (group_removed.changed | default(false)) or 
+          (user_added.changed | default(false)) or 
+          (group_added.changed | default(false))
+
+    - name: Restart litespeed_exporter service
+      systemd:
+        name: litespeed_exporter
+        state: restarted
+        enabled: true
+      when: 
+        - service_file_stat.stat.exists
+        - (block_removed.changed | default(false)) or 
+          (user_removed.changed | default(false)) or 
+          (group_removed.changed | default(false)) or 
+          (user_added.changed | default(false)) or 
+          (group_added.changed | default(false))
+
